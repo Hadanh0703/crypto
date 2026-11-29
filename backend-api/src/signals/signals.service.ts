@@ -13,4 +13,8 @@ export class SignalsService {
   async getActiveSignals(limit: number, ticker?: string) {
     return this.repository.getActiveSignals(limit, ticker);
   }
+
+  async getMlAnomalies(limit: number, ticker?: string) {
+    return this.repository.getMlAnomalies(limit, ticker);
+  }
 }

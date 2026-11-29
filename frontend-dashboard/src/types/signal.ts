@@ -21,3 +21,25 @@ export type RawSignal = {
   openTime?: string | number | null;
   metadata?: Record<string, unknown> | null;
 };
+
+export type MlAnomaly = {
+  ticker: string;
+  openTime: number;
+  close: number;
+  volume: number;
+  price_change_pct: number;
+  volatility_pct: number;
+  cluster: number;
+  anomaly_score: number;
+};
+
+export type RawMlAnomaly = {
+  ticker?: string | null;
+  openTime?: string | number | null;
+  close?: string | number | null;
+  volume?: string | number | null;
+  price_change_pct?: string | number | null;
+  volatility_pct?: string | number | null;
+  cluster?: string | number | null;
+  anomaly_score?: string | number | null;
+};

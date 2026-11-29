@@ -15,4 +15,11 @@ export class SignalsController {
   async getActiveSignals(@Query() query: SignalQueryDto) {
     return this.signalsService.getActiveSignals(Number(query.limit ?? '10'), query.ticker);
   }
+
+  @Get('ml-anomalies')
+  @ApiOperation({ summary: 'Get Spark MLlib KMeans detected market anomalies' })
+  @ApiResponse({ status: 200, description: 'List of MLlib KMeans anomalies from ClickHouse ml_anomalies table' })
+  async getMlAnomalies(@Query() query: SignalQueryDto) {
+    return this.signalsService.getMlAnomalies(Number(query.limit ?? '20'), query.ticker);
+  }
 }

@@ -6,3 +6,14 @@ export interface TradingSignal {
   detectedAt: Date;
   metadata: Record<string, unknown>;
 }
+
+export interface MlAnomaly {
+  ticker: string;
+  openTime: number;
+  close: number;
+  volume: number;
+  price_change_pct: number;
+  volatility_pct: number;
+  cluster: number;
+  anomaly_score: number;
+}

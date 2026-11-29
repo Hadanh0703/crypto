@@ -1,9 +1,10 @@
 import { mockSignals } from '../mocks/signals.mock';
-import type { RawSignal, Signal } from '../types/signal';
+import type { MlAnomaly, RawMlAnomaly, RawSignal, Signal } from '../types/signal';
 import { nullableNumber } from '../utils/number';
 import { apiGet, USE_MOCK } from './apiClient';
 
 type SignalResponse = { data: RawSignal[] } | RawSignal[];
+type MlAnomalyResponse = { data: RawMlAnomaly[] } | RawMlAnomaly[];
 
 function unwrapList(response: SignalResponse): RawSignal[] {
   return Array.isArray(response) ? response : response.data;
@@ -58,5 +59,53 @@ export const signalsApi = {
     return unwrapList(response)
       .map(normalizeSignal)
       .filter((signal): signal is Signal => signal !== null);
+  },
+
+  async getMlAnomalies(limit = 20, ticker?: string): Promise<MlAnomaly[]> {
+    if (USE_MOCK) return [];
+
+    const query: Record<string, string | number> = { limit };
+    if (ticker) {
+      query.ticker = ticker;
+    }
+
+    const response = await apiGet<MlAnomalyResponse>('/signals/ml-anomalies', query);
+    const list = Array.isArray(response) ? response : response.data;
+    return list
+      .map((raw) => {
+        const tickerName = raw.ticker ?? '';
+        const openTime = nullableNumber(raw.openTime);
+        const close = nullableNumber(raw.close);
+        const volume = nullableNumber(raw.volume);
+        const priceChange = nullableNumber(raw.price_change_pct);
+        const volatility = nullableNumber(raw.volatility_pct);
+        const cluster = nullableNumber(raw.cluster);
+        const score = nullableNumber(raw.anomaly_score);
+
+        if (
+          !tickerName ||
+          openTime === null ||
+          close === null ||
+          volume === null ||
+          priceChange === null ||
+          volatility === null ||
+          cluster === null ||
+          score === null
+        ) {
+          return null;
+        }
+
+        return {
+          ticker: tickerName,
+          openTime,
+          close,
+          volume,
+          price_change_pct: priceChange,
+          volatility_pct: volatility,
+          cluster,
+          anomaly_score: score,
+        };
+      })
+      .filter((item): item is MlAnomaly => item !== null);
   },
 };

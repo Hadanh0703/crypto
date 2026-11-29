@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ISignalsRepository } from '../interfaces/signals-repository.interface';
-import { TradingSignal } from '../interfaces/trading-signal.interface';
+import { MlAnomaly, TradingSignal } from '../interfaces/trading-signal.interface';
 
 @Injectable()
 export class MockSignalsRepository implements ISignalsRepository {
@@ -45,5 +45,36 @@ export class MockSignalsRepository implements ISignalsRepository {
     ];
 
     return mockData.slice(0, limit);
+  }
+
+  async getMlAnomalies(limit: number, ticker?: string): Promise<MlAnomaly[]> {
+    const now = Date.now();
+    const mockAnomalies: MlAnomaly[] = [
+      {
+        ticker: 'BTCUSDT',
+        openTime: now - 1000 * 60 * 15,
+        close: 65420.5,
+        volume: 1420.8,
+        price_change_pct: 3.42,
+        volatility_pct: 4.85,
+        cluster: 1,
+        anomaly_score: 14.28,
+      },
+      {
+        ticker: 'SOLUSDT',
+        openTime: now - 1000 * 60 * 30,
+        close: 141.2,
+        volume: 892400,
+        price_change_pct: -4.15,
+        volatility_pct: 5.62,
+        cluster: 3,
+        anomaly_score: 18.64,
+      },
+    ];
+
+    const filtered = ticker
+      ? mockAnomalies.filter((item) => item.ticker === ticker)
+      : mockAnomalies;
+    return filtered.slice(0, limit);
   }
 }

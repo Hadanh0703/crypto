@@ -2,7 +2,7 @@ import { Injectable, Inject, Logger } from '@nestjs/common';
 import type { ClickHouseClient } from '@clickhouse/client';
 import { CLICKHOUSE_CLIENT } from '../../config/clickhouse.module';
 import { ISignalsRepository } from '../interfaces/signals-repository.interface';
-import { TradingSignal } from '../interfaces/trading-signal.interface';
+import { MlAnomaly, TradingSignal } from '../interfaces/trading-signal.interface';
 
 @Injectable()
 export class ClickHouseSignalsRepository implements ISignalsRepository {
@@ -60,6 +60,57 @@ export class ClickHouseSignalsRepository implements ISignalsRepository {
     } catch (error) {
       this.logger.error(`Failed to fetch signals: ${error.message}`);
       return []; // Return empty instead of crashing
+    }
+  }
+
+  async getMlAnomalies(limit: number, ticker?: string): Promise<MlAnomaly[]> {
+    try {
+      const query = `
+        SELECT
+            ticker,
+            openTime,
+            close,
+            volume,
+            price_change_pct,
+            volatility_pct,
+            cluster,
+            anomaly_score
+        FROM ml_anomalies FINAL
+        ${ticker ? 'WHERE ticker = {ticker: String}' : ''}
+        ORDER BY anomaly_score DESC
+        LIMIT {limit: UInt32}
+      `;
+
+      const resultSet = await this.clickhouse.query({
+        query,
+        query_params: { limit, ticker },
+        format: 'JSONEachRow',
+      });
+
+      const rows = await resultSet.json<{
+        ticker: string;
+        openTime: string | number;
+        close: string | number;
+        volume: string | number;
+        price_change_pct: string | number;
+        volatility_pct: string | number;
+        cluster: string | number;
+        anomaly_score: string | number;
+      }>();
+
+      return rows.map((row) => ({
+        ticker: row.ticker,
+        openTime: Number(row.openTime),
+        close: Number(row.close),
+        volume: Number(row.volume),
+        price_change_pct: Number(row.price_change_pct),
+        volatility_pct: Number(row.volatility_pct),
+        cluster: Number(row.cluster),
+        anomaly_score: Number(row.anomaly_score),
+      }));
+    } catch (error) {
+      this.logger.warn(`ML anomalies unavailable (table may not be populated yet): ${error.message}`);
+      return [];
     }
   }
 }
