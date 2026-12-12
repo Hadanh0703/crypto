@@ -17,48 +17,92 @@ export class ClickHouseOverviewRepository implements IOverviewRepository {
 
   async getMarketSummary(): Promise<MarketSummary> {
     try {
-      // Sử dụng argMax và argMin để so sánh "nến cuối cùng trong 24h" và "nến đầu tiên trong 24h"
-      // Đây không phải là so sánh với điểm thời gian fix cứng "exactly 24h ago" mà quét toàn bộ dữ liệu 24h qua.
-      // Cách này đảm bảo không bị lỗi sai số do data gap.
       const priceQuery = `
-        SELECT 
-            ticker, 
-            argMax(close, openTime) AS price, 
-            argMin(close, openTime) AS pastPrice 
-        FROM future_kline_5m FINAL 
-        WHERE ticker IN ('BTCUSDT', 'ETHUSDT') 
-          AND openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000 
+        SELECT
+            ticker,
+            argMax(close, openTime) AS price,
+            argMin(close, openTime) AS pastPrice
+        FROM future_kline_5m FINAL
+        WHERE ticker IN ('BTCUSDT', 'ETHUSDT')
+          AND openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000
         GROUP BY ticker
       `;
-      
+
+      const fallbackPriceQuery = `
+        WITH per_ticker_latest AS (
+          SELECT ticker, max(openTime) AS maxTime
+          FROM future_kline_5m FINAL
+          WHERE ticker IN ('BTCUSDT', 'ETHUSDT')
+          GROUP BY ticker
+        )
+        SELECT
+            a.ticker AS ticker,
+            argMax(a.close, a.openTime) AS price,
+            argMin(a.close, a.openTime) AS pastPrice
+        FROM future_kline_5m AS a FINAL
+        INNER JOIN per_ticker_latest AS l ON a.ticker = l.ticker
+        WHERE a.openTime >= l.maxTime - 86400000
+        GROUP BY a.ticker
+      `;
+
       const sentimentQuery = `
-        SELECT sentiment, count() AS count 
-        FROM news FINAL 
-        WHERE publishedOn >= toUnixTimestamp(now() - INTERVAL 1 DAY) 
+        SELECT lower(sentiment) AS sentiment, count() AS count
+        FROM news FINAL
+        WHERE publishedOn >= toUnixTimestamp(now() - INTERVAL 1 DAY)
         GROUP BY sentiment
       `;
 
-      const [priceResult, sentimentResult] = await Promise.all([
+      const [priceResult, sentiments] = await Promise.all([
         this.clickhouse.query({ query: priceQuery, format: 'JSONEachRow' }),
-        this.clickhouse.query({ query: sentimentQuery, format: 'JSONEachRow' })
+        this.clickhouse
+          .query({ query: sentimentQuery, format: 'JSONEachRow' })
+          .then((res) => res.json<{ sentiment: string; count: string }>())
+          .catch((err) => {
+            this.logger.warn(`Sentiment query skipped: ${err instanceof Error ? err.message : String(err)}`);
+            return [] as { sentiment: string; count: string }[];
+          }),
       ]);
 
-      const prices = await priceResult.json<any>();
-      const sentiments = await sentimentResult.json<any>();
+      let prices = await priceResult.json<{ ticker: string; price: string; pastPrice: string }>();
+
+      // If live 24h window is missing BTC or ETH (e.g. local snapshot demo), fall back to latest stored 24h window
+      const hasBtc = prices.some((r) => r.ticker === 'BTCUSDT');
+      const hasEth = prices.some((r) => r.ticker === 'ETHUSDT');
+      if (!hasBtc || !hasEth) {
+        const fallbackResult = await this.clickhouse.query({
+          query: fallbackPriceQuery,
+          format: 'JSONEachRow',
+        });
+        const fallbackPrices = await fallbackResult.json<{
+          ticker: string;
+          price: string;
+          pastPrice: string;
+        }>();
+        if (fallbackPrices.length > 0) {
+          const merged = new Map<string, { ticker: string; price: string; pastPrice: string }>();
+          for (const row of fallbackPrices) merged.set(row.ticker, row);
+          for (const row of prices) merged.set(row.ticker, row);
+          prices = Array.from(merged.values());
+        }
+      }
 
       const summary: MarketSummary = {
-        btcPrice: '0', btcChange24h: '0',
-        ethPrice: '0', ethChange24h: '0',
-        generalSentiment: { positive: 0, neutral: 0, negative: 0 }
+        btcPrice: '0',
+        btcChange24h: '0',
+        ethPrice: '0',
+        ethChange24h: '0',
+        generalSentiment: { positive: 0, neutral: 0, negative: 0 },
       };
 
       for (const row of prices) {
-        const change = ((Number(row.price) - Number(row.pastPrice)) / Number(row.pastPrice)) * 100;
+        const past = Number(row.pastPrice);
+        const current = Number(row.price);
+        const change = past > 0 ? ((current - past) / past) * 100 : 0;
         if (row.ticker === 'BTCUSDT') {
-          summary.btcPrice = row.price;
+          summary.btcPrice = String(row.price);
           summary.btcChange24h = change.toFixed(2);
         } else if (row.ticker === 'ETHUSDT') {
-          summary.ethPrice = row.price;
+          summary.ethPrice = String(row.price);
           summary.ethChange24h = change.toFixed(2);
         }
       }
@@ -69,54 +113,69 @@ export class ClickHouseOverviewRepository implements IOverviewRepository {
         if (row.sentiment === 'negative') summary.generalSentiment.negative = Number(row.count);
       }
 
-      if (summary.btcPrice === '0' || summary.ethPrice === '0') {
-        throw new InternalServerErrorException('Missing BTC or ETH market data in the last 24h');
-      }
-
       return summary;
     } catch (error) {
       this.logger.error('Failed to get market summary', error instanceof Error ? error.stack : error);
-      if (error instanceof InternalServerErrorException) {
-        throw error;
-      }
       throw new InternalServerErrorException('Failed to get market summary data');
     }
   }
 
   async getTopMovers(): Promise<TopMover[]> {
     try {
-      // Tương tự getMarketSummary, argMin và argMax ở đây so sánh nến đầu và nến cuối 
-      // trong khoảng 24h để tính price change, không so với điểm thời gian fix cứng.
-      const query = `
-        SELECT 
-            ticker, 
-            argMax(close, openTime) AS lastPrice, 
-            argMin(close, openTime) AS pastPrice, 
-            ((argMax(close, openTime) - argMin(close, openTime)) / nullIf(argMin(close, openTime), 0)) * 100 AS priceChangePercent24h 
-        FROM future_kline_5m FINAL 
-        WHERE openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000 
-        GROUP BY ticker 
+      const liveQuery = `
+        SELECT
+            ticker,
+            argMax(close, openTime) AS lastPrice,
+            argMin(close, openTime) AS pastPrice,
+            ((argMax(close, openTime) - argMin(close, openTime)) / nullIf(argMin(close, openTime), 0)) * 100 AS priceChangePercent24h
+        FROM future_kline_5m FINAL
+        WHERE openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000
+        GROUP BY ticker
         ORDER BY priceChangePercent24h DESC
       `;
 
-      const resultSet = await this.clickhouse.query({ query, format: 'JSONEachRow' });
-      const rows = await resultSet.json<any>();
+      const fallbackQuery = `
+        WITH per_ticker_latest AS (
+          SELECT ticker, max(openTime) AS maxTime
+          FROM future_kline_5m FINAL
+          GROUP BY ticker
+        )
+        SELECT
+            a.ticker AS ticker,
+            argMax(a.close, a.openTime) AS lastPrice,
+            argMin(a.close, a.openTime) AS pastPrice,
+            ((argMax(a.close, a.openTime) - argMin(a.close, a.openTime)) / nullIf(argMin(a.close, a.openTime), 0)) * 100 AS priceChangePercent24h
+        FROM future_kline_5m AS a FINAL
+        INNER JOIN per_ticker_latest AS l ON a.ticker = l.ticker
+        WHERE a.openTime >= l.maxTime - 86400000
+        GROUP BY a.ticker
+        ORDER BY priceChangePercent24h DESC
+      `;
 
-      const gainers: TopMover[] = rows.slice(0, 5).map((r: any) => ({
+      let resultSet = await this.clickhouse.query({ query: liveQuery, format: 'JSONEachRow' });
+      let rows = await resultSet.json<{ ticker: string; lastPrice: string; priceChangePercent24h: string | number }>();
+
+      if (rows.length < 2) {
+        resultSet = await this.clickhouse.query({ query: fallbackQuery, format: 'JSONEachRow' });
+        rows = await resultSet.json<{ ticker: string; lastPrice: string; priceChangePercent24h: string | number }>();
+      }
+
+      if (rows.length === 0) return [];
+
+      const gainers: TopMover[] = rows.slice(0, 5).map((r) => ({
         ticker: r.ticker,
-        lastPrice: r.lastPrice,
+        lastPrice: String(r.lastPrice),
         priceChangePercent24h: Number(r.priceChangePercent24h).toFixed(2),
-        type: 'gainer' as const
+        type: 'gainer' as const,
       }));
 
-      // Slice lấy 5 token cuối cùng (những token giảm nhiều nhất do đang ORDER BY DESC)
-      // Không dùng reverse() theo feedback, thay vào đó sort ASC để đảm bảo token giảm mạnh nhất đứng đầu danh sách losers.
-      const losers: TopMover[] = rows.slice(-5)
-        .map((r: any) => ({
+      const losers: TopMover[] = rows
+        .slice(-5)
+        .map((r) => ({
           ticker: r.ticker,
-          lastPrice: r.lastPrice,
+          lastPrice: String(r.lastPrice),
           priceChangePercent24h: Number(r.priceChangePercent24h).toFixed(2),
-          type: 'loser' as const
+          type: 'loser' as const,
         }))
         .sort((a, b) => Number(a.priceChangePercent24h) - Number(b.priceChangePercent24h));
 
@@ -129,32 +188,56 @@ export class ClickHouseOverviewRepository implements IOverviewRepository {
 
   async getVolumeSpikes(threshold: number, limit: number): Promise<VolumeSpike[]> {
     try {
-      // Dùng sumIf để tổng hợp dữ liệu 24h và 7d trong 1 pass thay vì CTE
-      const query = `
-        SELECT 
-            ticker, 
-            sumIf(volume, openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000) AS lastVolume24h, 
-            sumIf(volume, openTime >= toUnixTimestamp(now() - INTERVAL 7 DAY) * 1000 AND openTime < toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000) / 7 AS averageVolume7d 
-        FROM future_kline_5m FINAL 
-        WHERE openTime >= toUnixTimestamp(now() - INTERVAL 7 DAY) * 1000 
-        GROUP BY ticker 
-        HAVING averageVolume7d > 0 AND (lastVolume24h / nullIf(averageVolume7d, 0)) > {threshold:Float64} 
-        ORDER BY (lastVolume24h / nullIf(averageVolume7d, 0)) DESC 
+      const liveQuery = `
+        SELECT
+            ticker,
+            sumIf(volume, openTime >= toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000) AS lastVolume24h,
+            sumIf(volume, openTime >= toUnixTimestamp(now() - INTERVAL 7 DAY) * 1000 AND openTime < toUnixTimestamp(now() - INTERVAL 1 DAY) * 1000) / 7 AS averageVolume7d
+        FROM future_kline_5m FINAL
+        WHERE openTime >= toUnixTimestamp(now() - INTERVAL 7 DAY) * 1000
+        GROUP BY ticker
+        HAVING averageVolume7d > 0 AND (lastVolume24h / nullIf(averageVolume7d, 0)) > {threshold:Float64}
+        ORDER BY (lastVolume24h / nullIf(averageVolume7d, 0)) DESC
         LIMIT {limit:UInt32}
       `;
 
-      const resultSet = await this.clickhouse.query({
-        query,
-        query_params: { threshold, limit },
-        format: 'JSONEachRow'
-      });
+      const fallbackQuery = `
+        WITH latest AS (
+          SELECT max(openTime) AS maxTime FROM future_kline_5m FINAL
+        )
+        SELECT
+            ticker,
+            sumIf(volume, openTime >= (SELECT maxTime FROM latest) - 86400000) AS lastVolume24h,
+            sumIf(volume, openTime >= (SELECT maxTime FROM latest) - 604800000 AND openTime < (SELECT maxTime FROM latest) - 86400000) / 7 AS averageVolume7d
+        FROM future_kline_5m FINAL
+        WHERE openTime >= (SELECT maxTime FROM latest) - 604800000
+        GROUP BY ticker
+        HAVING averageVolume7d > 0 AND (lastVolume24h / nullIf(averageVolume7d, 0)) > {threshold:Float64}
+        ORDER BY (lastVolume24h / nullIf(averageVolume7d, 0)) DESC
+        LIMIT {limit:UInt32}
+      `;
 
-      const rows = await resultSet.json<any>();
-      return rows.map((r: any) => ({
+      let resultSet = await this.clickhouse.query({
+        query: liveQuery,
+        query_params: { threshold, limit },
+        format: 'JSONEachRow',
+      });
+      let rows = await resultSet.json<{ ticker: string; lastVolume24h: string | number; averageVolume7d: string | number }>();
+
+      if (rows.length === 0) {
+        resultSet = await this.clickhouse.query({
+          query: fallbackQuery,
+          query_params: { threshold, limit },
+          format: 'JSONEachRow',
+        });
+        rows = await resultSet.json<{ ticker: string; lastVolume24h: string | number; averageVolume7d: string | number }>();
+      }
+
+      return rows.map((r) => ({
         ticker: r.ticker,
         lastVolume24h: Number(r.lastVolume24h).toFixed(2),
         averageVolume7d: Number(r.averageVolume7d).toFixed(2),
-        spikeRatio: (Number(r.lastVolume24h) / Number(r.averageVolume7d)).toFixed(2)
+        spikeRatio: (Number(r.lastVolume24h) / Number(r.averageVolume7d)).toFixed(2),
       }));
     } catch (error) {
       this.logger.error('Failed to get volume spikes', error instanceof Error ? error.stack : error);

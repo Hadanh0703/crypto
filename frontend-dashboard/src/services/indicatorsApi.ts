@@ -38,7 +38,9 @@ function normalizePoints(points?: RawIndicatorPoint[]) {
   );
 }
 
-function firstSeries(raw: RawIndicatorResponse, keys: Array<keyof RawIndicatorResponse>): RawIndicatorPoint[] | undefined {
+type SeriesKey = Exclude<keyof RawIndicatorResponse, 'ticker' | 'interval' | 'bollinger'>;
+
+function firstSeries(raw: RawIndicatorResponse, keys: SeriesKey[]): RawIndicatorPoint[] | undefined {
   for (const key of keys) {
     const value = raw[key];
     if (Array.isArray(value)) return value;
@@ -55,9 +57,9 @@ function normalizeIndicators(raw: RawIndicatorResponse): IndicatorResponse {
     ma50: normalizePoints(firstSeries(raw, ['ma50', 'MA50', 'ma_50'])),
     ema20: normalizePoints(firstSeries(raw, ['ema20', 'EMA20', 'ema_20'])),
     ema50: normalizePoints(firstSeries(raw, ['ema50', 'EMA50', 'ema_50'])),
-    bollingerUpper: normalizePoints(raw.bollinger?.map((p: any) => ({ time: p.openTime, value: p.upper }))),
-    bollingerMiddle: normalizePoints(raw.bollinger?.map((p: any) => ({ time: p.openTime, value: p.middle }))),
-    bollingerLower: normalizePoints(raw.bollinger?.map((p: any) => ({ time: p.openTime, value: p.lower }))),
+    bollingerUpper: normalizePoints(raw.bollinger?.map((p) => ({ time: p.openTime, value: p.upper }))),
+    bollingerMiddle: normalizePoints(raw.bollinger?.map((p) => ({ time: p.openTime, value: p.middle }))),
+    bollingerLower: normalizePoints(raw.bollinger?.map((p) => ({ time: p.openTime, value: p.lower }))),
     rsi: normalizePoints(raw.rsi),
   };
 }

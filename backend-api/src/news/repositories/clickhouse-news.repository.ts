@@ -119,11 +119,10 @@ export class ClickHouseNewsRepository implements INewsRepository {
         total,
       };
     } catch (error) {
-      this.logger.error(
-        `Failed to fetch paginated news from ClickHouse: ${error}`,
-        error instanceof Error ? error.stack : undefined,
+      this.logger.warn(
+        `Failed to fetch paginated news from ClickHouse (returning empty): ${error}`,
       );
-      throw error;
+      return { data: [], total: 0 };
     }
   }
 
@@ -157,11 +156,10 @@ export class ClickHouseNewsRepository implements INewsRepository {
       const rawData = await resultSet.json<any>();
       return rawData.map(this.mapRowToNewsItem);
     } catch (error) {
-      this.logger.error(
-        `Failed to fetch limited news from ClickHouse: ${error}`,
-        error instanceof Error ? error.stack : undefined,
+      this.logger.warn(
+        `Failed to fetch limited news from ClickHouse (returning empty): ${error}`,
       );
-      throw error;
+      return [];
     }
   }
 }

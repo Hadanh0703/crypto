@@ -1,6 +1,7 @@
 import subprocess
 import sys
 
+
 def run_job(script_name):
     print(f"\n{'='*50}")
     print(f"--- Starting {script_name} ---")
@@ -11,6 +12,8 @@ def run_job(script_name):
         sys.exit(result.returncode)
     print(f"--- {script_name} SUCCEEDED ---\n")
 
+
 if __name__ == "__main__":
     run_job("kline_batch_job.py")
     run_job("signal_batch_job.py")
+    run_job("ml_anomaly_job.py")

@@ -26,6 +26,13 @@ export type RawIndicatorPoint = {
   value: string | number | null;
 };
 
+export type RawBollingerPoint = {
+  openTime?: number | string | null;
+  upper: string | number | null;
+  middle: string | number | null;
+  lower: string | number | null;
+};
+
 export type RawIndicatorResponse = {
   ticker: string;
   interval: number;
@@ -51,5 +58,5 @@ export type RawIndicatorResponse = {
   bbLower?: RawIndicatorPoint[];
   lowerBand?: RawIndicatorPoint[];
   rsi?: RawIndicatorPoint[];
-  bollinger?: any[];
+  bollinger?: RawBollingerPoint[];
 }

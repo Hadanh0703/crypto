@@ -1,7 +1,6 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { SIGNALS_REPOSITORY } from './constants';
 import type { ISignalsRepository } from './interfaces/signals-repository.interface';
-import { TradingSignal } from './interfaces/trading-signal.interface';
 
 @Injectable()
 export class SignalsService {
