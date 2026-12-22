@@ -25,6 +25,7 @@ import {
 } from '../kafka/schema';
 
 const NEWS_SYNC_WINDOW_SECONDS = 60 * 60;
+const RSS_INITIAL_LOOKBACK_SECONDS = 7 * 24 * 60 * 60;
 
 @Injectable()
 export class WorkerService implements OnModuleInit {
@@ -258,9 +259,21 @@ export class WorkerService implements OnModuleInit {
     try {
       this.logger.log('Start sync news');
 
-      const fromTime = await this.getNewsCheckpoint();
+      const rawCheckpoint = await this.redis.get(
+        RedisKey.coindesk_news_checkpoint,
+      );
+      const hasCheckpoint =
+        Number.isFinite(Number(rawCheckpoint)) && Number(rawCheckpoint) > 0;
       const now = Math.floor(Date.now() / 1000);
-      const toTime = Math.min(fromTime + NEWS_SYNC_WINDOW_SECONDS, now);
+      const isRssFallback = !CoindeskAdapter.hasApiKeys();
+      const fromTime = hasCheckpoint
+        ? Number(rawCheckpoint)
+        : isRssFallback
+          ? now - RSS_INITIAL_LOOKBACK_SECONDS
+          : this.getDefaultNewsCheckpoint();
+      const toTime = isRssFallback
+        ? now
+        : Math.min(fromTime + NEWS_SYNC_WINDOW_SECONDS, now);
 
       if (fromTime >= toTime) {
         return;
